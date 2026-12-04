@@ -207,28 +207,34 @@ class App:
 
     def load_accounts(self):
         """只显示正在登录的账号，自动读取账号名称。"""
-        from wx4.key import find_weixin_processes
-        from wx4.image_key import extract_master_key_from_cfg
+        import psutil
         from wx4.reader import Wx4Data
         from wx4 import paths
 
         self.accounts.clear()
-        active = set()
+        available = {}
 
-        for process in find_weixin_processes():
-            try:
-                result = extract_master_key_from_cfg(process["pid"])
-                if result and result[2] and result[1]:
-                    active.add(result[2])
-            except (OSError, ValueError, TypeError):
-                continue
+        for account in paths.list_account_dirs():
+            available.setdefault(account["wxid"], account)
 
-        available = {
-            item.get("wxid"): item
-            for item in paths.describe().get("accounts", [])
+        roots = {
+            wxid: os.path.normcase(os.path.normpath(a["db_storage"])) + os.sep
+            for wxid, a in available.items()
         }
 
-        decrypted_root = ROOT / "app" / "DataBase" / "decrypted"
+        active = set()
+        for p in psutil.process_iter(["pid", "name"]):
+            if (p.info.get("name") or "").lower() != "weixin.exe":
+                continue
+            try:
+                for f in p.open_files():
+                    filename = os.path.normcase(os.path.normpath(f.path))
+                    for wxid, root in roots.items():
+                        if filename.startswith(root):
+                            active.add(wxid)
+            except (psutil.Error, OSError):
+                continue
+
         names = []
 
         for wxid in sorted(active):
